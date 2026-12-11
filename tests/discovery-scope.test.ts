@@ -17,14 +17,14 @@ test("llms and sitemap build from current topic scope rather than a cached direc
   for (let i = 0; i < 20; i++) {
     const id = `${source}-${i}`;
     await sql`INSERT INTO articles (id,source_id,identity_key,url,title,timeline_at,discovered_at)
-      VALUES (${id},${source},${id},${`https://example.org/${id}`},'MiniMax',now(),now())`;
+      VALUES (${id},${source},${id},${`https://example.org/${id}`},'MiniMax',now() - interval '1 minute',now() - interval '1 minute')`;
     await sql`INSERT INTO publications (article_id,source_id,title,summary,url,timeline_at,discovered_at,sort_at,selected,eligible,visible_after,tags,channel,category)
-      VALUES (${id},${source},'Liverpool 官宣新援','Summary',${`https://example.org/${id}`},now(),now(),now(),true,true,now() - interval '1 minute',ARRAY['entity:liverpool'],'news','transfer')`;
+      VALUES (${id},${source},'Liverpool 官宣新援','Summary',${`https://example.org/${id}`},now() - interval '1 minute',now() - interval '1 minute',now() - interval '1 minute',true,true,now() - interval '1 minute',ARRAY['entity:liverpool'],'news','transfer')`;
   }
   assert.equal((await topicPageCounts()).find((topic) => topic.slug === "liverpool")!.indexable, true);
   await sql`UPDATE publications SET visibility = 'withdrawn' WHERE source_id = ${source}`;
   assert.ok(!(await loadLlmsAvailability()).topics.some((topic) => topic.slug === "liverpool"));
-  const sitemap = await app.inject("/sitemap.xml");
+  const sitemap = await app.inject("/sitemaps/topics.xml");
   assert.equal(sitemap.statusCode, 200);
   assert.ok(!sitemap.body.includes("/topics/liverpool</loc>"));
 });

@@ -3,12 +3,13 @@
 // 换行业时：类别的 key 会出现在网址里（/all?category=…），上线后就不要再改；标签和名录可以随时增减。
 
 /**
- * 网页上的类别（筛选栏、卡片角标、RSS 分类订阅）。key 是网址和接口里的身份，上线后就不要改。
+ * 网页上的类别（筛选栏、卡片角标、RSS 分类订阅）。key 是网址和接口里的身份，上线后不要改。
  * section 是日报里的分节标题（几个类别可以共用一节，按这里的顺序排）；guide 告诉结构抽取模型这一类收什么、
  * 和相邻类别的边界在哪（总的归类原则写在 prompts/structure.md 里）。
  * commentary 标出评论类（教程、观点）：日报写过的事又有评论类的后续报道，只占一行快讯（报道它的信源够多时除外）。
- * tagColor 是飞书推送卡片里跟在标题后面的这一类小标签的颜色（飞书 text_tag 的颜色名）。
  * 没归上类的资料在日报里放进第一个 key 为 industry 的类别所在的节（没有就放最后一节）。国内五类排在前、足球四类排在后，页面与日报共用这个顺序。
+ * tagColor 是飞书推送卡片里跟在标题后面的这一类小标签的颜色（飞书 text_tag 的颜色名）。
+ * feedLabel 是分类 RSS 标题里的名字（不写就用 label）。公开接口、RSS 和 MCP 里要把一类并进另一类发布，写在站点设置里（site/site.ts 的 PUBLIC_CATEGORIES）。
  */
 export const CATEGORIES = [
   { key: "china-politics", tagColor: "red", label: "时政", section: "国内时政", guide: "国内重大政策出台与调整、法律法规、人事任命、中国外交、台海与港澳事务；涉华国际新闻（中外关系、涉华国际会议与谈判、外国对华政策、台海相关军事动态）也归此类。不涉华的外国政局、战争军事、地缘博弈与国际事件一律归国际，不进此类" },
@@ -24,8 +25,8 @@ export const CATEGORIES = [
 ] as const satisfies ReadonlyArray<{ key: string; tagColor: string; label: string; feedLabel?: string; section: string; guide: string; commentary?: true }>;
 
 /**
- * 这个行业最受关注的一类发布（AI 行业是新模型）：日报报头的“N 个新模型”、改分类后修订已出的报告、
- * 公司编年史的上面一行都按它数。category 是类别，tag 是标签，两者都对上才算；unit 接在数字后面。
+ * 这个行业最受关注的一类发布（AI 行业是新模型）：日报报头的“N 个新模型”、改分类后修订已出的报告都按它数。
+ * category 是类别，tag 是标签，两者都对上才算；unit 接在数字后面。
  * 没有这样一类的行业设成 null，报头就不显示这个数。
  */
 export const RELEASE: { category: string; tag: string; unit: string } | null = null;
@@ -68,14 +69,14 @@ export const TEAM_ALIASES: Readonly<Record<string, readonly string[]>> = {
 export const PLAIN_TERMS: readonly string[] = ["gdp", "cpi", "ai", "var", "ffp", "uefa", "fifa"];
 
 /**
- * 内容理解一步给每篇资料判的"内容类型"（写在 prompts/content-understanding.md 里，改了类型要同步改那份提示词）。
+ * 内容理解一步给每篇资料判的“内容类型”（写在 prompts/content-understanding.md 里，改了类型要同步改那份提示词）。
  * 评分提示词（prompts/selection-score.md）按类型给五个维度不同的权重。
  */
 export const ITEM_TYPES = ["transfer_deal", "match_result", "coaching_move", "injury_suspension", "governance_event", "opinion_analysis", "misc_update", "policy_news", "social_event", "business_finance", "tech_update"] as const;
 
 // ── 标签词表 ────────────────────────────────────────────────────────────────────────────
 
-/** 每篇资料的第一个标签必须是这些"分类标签"之一。 */
+/** 每篇资料的第一个标签必须是这些“分类标签”之一。 */
 export const CATEGORY_TAGS = [
   "转会官宣", "转会传闻", "比赛赛果", "赛前动态", "伤病停赛", "教练变动", "国家队", "规则/判罚", "财政/收购", "足球产业", "深度/观点", "时政要闻", "社会热点", "财经商业", "科技数码", "其他",
 ] as const;
@@ -122,14 +123,23 @@ export const CATEGORY_BY_ITEM_TYPE: Readonly<Record<string, string>> = {
   policy_news: "时政要闻", social_event: "社会热点", business_finance: "财经商业", tech_update: "科技数码",
 };
 
+/** 网页前端展示的标签名：把内部斜杠写法换成自然短词，null 表示不对读者展示（存储、接口与后台仍保留原标签）。 */
+export const TAG_DISPLAY: Readonly<Record<string, string | null>> = {
+  "规则/判罚": "判罚",
+  "财政/收购": "财政",
+  "深度/观点": "观点",
+};
+
 // ── 俱乐部与主体 ─────────────────────────────────────────────────────────────────────────
 
 /**
  * 主体名录：id → 显示名、卡片上显示的标签（null 表示只用 entity:<id> 归类）、别名。
- * aliases 给结构抽取模型看；otherNames 是主体自己的其他称呼（官方账号名、子品牌），
- * 把事实的主体对到发布方时也认它们。
+ * aliases 给结构抽取模型看；orgNames 是这家机构发消息时开头用的组织名（俱乐部、足协、联盟），
+ * 在它自己的主题页上读者知道说的是谁，可以省去；otherNames 是主体的其他称呼（官方账号名、子品牌）；
+ * ownerOnly 表示只用于信源官方身份与主体名识别，不拼入结构抽取提示词（避免改变提示词哈希或膨胀 subjects 词表）。
+ * 所有这些名字都用来认出说的是哪家主体，比如把事实的主体对到发布方。
  */
-export const ENTITIES: Record<string, { name: string; displayTag: string | null; aliases: string[]; orgNames?: string[]; otherNames?: string[] }> = {
+export const ENTITIES: Record<string, { name: string; displayTag: string | null; aliases: string[]; orgNames?: string[]; otherNames?: string[]; ownerOnly?: true }> = {
   "real-madrid": { name: "皇家马德里", displayTag: "皇马", aliases: ["皇马", "皇家马德里", "Real Madrid"] },
   barcelona: { name: "巴塞罗那", displayTag: "巴塞罗那", aliases: ["巴萨", "巴塞罗那", "FC Barcelona"] },
   "atletico-madrid": { name: "马德里竞技", displayTag: "马德里竞技", aliases: ["马竞", "马德里竞技", "Atletico"] },
@@ -201,6 +211,30 @@ export const IDENTITY_CONTEXT_ALIASES: ReadonlyArray<{ entityId: string; pattern
   { entityId: "liverpool", pattern: /\bThe\s+Kop\b/i },
   { entityId: "bayern", pattern: /\bDie\s+Roten\b|\bFC\s+Bayern\b/i },
 ];
+
+/**
+ * 行业事件聚簇词表（注入共享引擎 packages/backend/src/events/signature.ts）。
+ * 保持零 @aihot/* 反向依赖（@aihot/contracts 依赖 @aihot/industry），换行业时仅改此处配置即可。
+ * 本行业的事件主体是俱乐部与机构，实体词表直接取自上面的身份词典（单一来源，两表不漂移）；
+ * 产品族/评测榜/研究机构/滚动发布页是模型行业才有的概念，足球域留空（引擎对空词表按无信号处理）。
+ */
+export const GROUPING_PACK = {
+  entities: IDENTITY_LEXICON.flatMap(({ id, patterns }) => patterns.map((pattern) => ({ id, pattern }))),
+  productFamilies: [],
+  hostSurfaces: [],
+  benchmarks: [],
+  researchOrgs: [],
+  rollingUrlPrefixes: [],
+} as const satisfies {
+  readonly entities: ReadonlyArray<{ readonly id: string; readonly pattern: RegExp }>;
+  readonly productFamilies: readonly string[];
+  readonly familyAliases?: Readonly<Record<string, string>>;
+  readonly ambiguousBareFamilies?: readonly string[];
+  readonly hostSurfaces: readonly RegExp[];
+  readonly benchmarks: ReadonlyArray<{ readonly id: string; readonly pattern: RegExp }>;
+  readonly researchOrgs: readonly string[];
+  readonly rollingUrlPrefixes: readonly string[];
+};
 
 /** 分类分区：足球类（其余为国内新闻类）；网站筛选栏与卡片角标据此做视觉分组。 */
 export const FOOTBALL_CATEGORIES: ReadonlySet<string> = new Set(["match", "club", "national", "transfer"]);

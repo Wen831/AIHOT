@@ -24,10 +24,11 @@ export function feedItem(fields: Partial<FeedItemSummary> & Pick<FeedItemSummary
 /** A report as its article page shows it; the fields a test does not name are fixed. */
 export function itemDetail(fields: Partial<SiteItemDetail> & Pick<SiteItemDetail, "id" | "title">): SiteItemDetail {
   return {
+    publishedDay: null,
     ...feedItem({ id: fields.id, title: fields.title }), x: null, originalTitle: null, links: { original: "https://example.org/article" },
     discoveredAt: FIXTURE_AT, story: null, readingMode: "full", author: null,
     body: { zh: "<p>固定正文</p>", original: null, zhKind: "translation", complete: true },
-    outline: [], relatedStories: [], topics: [], indexable: true, markdownAvailable: true, group: null, hasTranslation: true, bodyLanguage: "zh",
+    outline: [], relatedStories: [], topics: [], tagTopics: {}, daily: null, indexable: true, googleNoindex: false, markdownAvailable: true, group: null, hasTranslation: true, bodyLanguage: "zh", mentions: [],
     ...fields,
   };
 }
@@ -40,12 +41,13 @@ export function itemDetail(fields: Partial<SiteItemDetail> & Pick<SiteItemDetail
 export function fakeApi(route: (url: URL, res: ServerResponse, req: IncomingMessage) => unknown = () => undefined): Server {
   return createServer(async (req, res) => {
     const url = new URL(req.url!, `http://${req.headers.host}`);
+    if (url.pathname === "/api/internal/cache-events") { res.statusCode = 404; return res.end(); }
     res.setHeader("Content-Type", "application/json");
     const body = await route(url, res, req);
     if (res.writableEnded) return;
     if (body !== undefined) return res.end(JSON.stringify(body));
     if (url.pathname === "/api/site/meta") return res.end(JSON.stringify({ changelogVersion: "fixture" }));
-    if (url.pathname === "/api/site/track") { res.statusCode = 204; return res.end(); }
+    if (url.pathname === "/api/site/track" || url.pathname === "/api/internal/bot-reads") { res.statusCode = 204; return res.end(); }
     if (url.pathname === "/api/health") return res.end("{}");
     res.statusCode = 404;
     res.end(JSON.stringify({ code: "not_found" }));
@@ -70,14 +72,17 @@ export async function startWebServer(api: Server, env: NodeJS.ProcessEnv = {}): 
     env: { ...process.env, WEB_PORT: "0", SITE_URL: "http://127.0.0.1:0", TRUST_PROXY: "false", API_BASE_URL: `http://127.0.0.1:${(api.address() as AddressInfo).port}`, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  const stop = async () => {
-    if (web.exitCode === null) {
+  let stopping: Promise<void> | undefined;
+  const stop = () => stopping ??= shutdown();
+  async function shutdown() {
+    if (web.exitCode === null && web.signalCode === null) {
+      const exited = once(web, "exit");
       web.kill("SIGTERM");
-      await once(web, "exit");
+      await exited;
     }
     api.closeAllConnections();
     await new Promise<void>((resolve) => api.close(() => resolve()));
-  };
+  }
   let port: number;
   try {
     port = await new Promise<number>((resolve, reject) => {

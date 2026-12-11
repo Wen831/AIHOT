@@ -7,7 +7,6 @@
 // and updates the current value — their difference is the daily growth the item page shows. GitHub
 // out of reach leaves the stored stats untouched, and the UI hides or dates them.
 import { sql } from "@aihot/backend/db";
-import type { Candidate } from "@aihot/backend/sources/types";
 import type { ParticipationMode, ServerModule } from "@aihot/backend/modules";
 import { fetchRepoStats, repoOwnerRepo } from "./github.ts";
 import { analyzeShowcaseArticle } from "./analyze.ts";

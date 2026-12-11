@@ -24,7 +24,7 @@
       "group": "company",
       "entityId": "real-madrid",
       "orgNames": ["皇马", "皇家马德里"],
-      "aliases": ["皇马"],
+      "aliases": ["皇马", "皇家马德里 / Real Madrid", "Real Madrid / 皇家马德里"],
       "tags": ["皇马", "entity:real-madrid"],
       "definition": "皇家马德里的全部动态：转会、战绩、帅位与俱乐部经营的持续追踪。",
       "related": ["barcelona", "transfer-window", "champions-league"]
@@ -138,6 +138,87 @@
       "tags": ["巴黎圣日耳曼", "entity:psg"],
       "definition": "巴黎圣日耳曼的全部动态：法甲统治力、欧冠征程与转会的持续追踪。",
       "related": ["champions-league", "transfer-window", "ligue-1"]
+    },
+    {
+      "slug": "atletico-madrid",
+      "name": "马德里竞技",
+      "group": "company",
+      "entityId": "atletico-madrid",
+      "aliases": ["马竞"],
+      "tags": ["马德里竞技", "entity:atletico-madrid"],
+      "definition": "马德里竞技的全部动态：转会、战绩、帅位与俱乐部经营的持续追踪。"
+    },
+    {
+      "slug": "chelsea",
+      "name": "切尔西",
+      "group": "company",
+      "entityId": "chelsea",
+      "aliases": ["蓝军"],
+      "tags": ["切尔西", "entity:chelsea"],
+      "definition": "切尔西的全部动态：转会、战绩、租借大军与俱乐部经营的持续追踪。"
+    },
+    {
+      "slug": "tottenham",
+      "name": "托特纳姆热刺",
+      "group": "company",
+      "entityId": "tottenham",
+      "aliases": ["热刺"],
+      "tags": ["热刺", "entity:tottenham"],
+      "definition": "托特纳姆热刺的全部动态：转会、英超征程与帅位的持续追踪。"
+    },
+    {
+      "slug": "newcastle",
+      "name": "纽卡斯尔",
+      "group": "company",
+      "entityId": "newcastle",
+      "aliases": ["纽卡"],
+      "tags": ["纽卡斯尔", "entity:newcastle"],
+      "definition": "纽卡斯尔的全部动态：转会、英超征程与沙特时代俱乐部经营的持续追踪。"
+    },
+    {
+      "slug": "dortmund",
+      "name": "多特蒙德",
+      "group": "company",
+      "entityId": "dortmund",
+      "aliases": ["多特"],
+      "tags": ["多特蒙德", "entity:dortmund"],
+      "definition": "多特蒙德的全部动态：德甲征程、青训出售与欧冠征程的持续追踪。"
+    },
+    {
+      "slug": "leverkusen",
+      "name": "勒沃库森",
+      "group": "company",
+      "entityId": "leverkusen",
+      "aliases": ["药厂"],
+      "tags": ["勒沃库森", "entity:leverkusen"],
+      "definition": "勒沃库森的全部动态：德甲征程、转会与俱乐部经营的持续追踪。"
+    },
+    {
+      "slug": "napoli",
+      "name": "那不勒斯",
+      "group": "company",
+      "entityId": "napoli",
+      "aliases": [],
+      "tags": ["那不勒斯", "entity:napoli"],
+      "definition": "那不勒斯的全部动态：意甲征程、转会与俱乐部经营的持续追踪。"
+    },
+    {
+      "slug": "fifa",
+      "name": "国际足联",
+      "group": "company",
+      "entityId": "fifa",
+      "aliases": [],
+      "tags": ["FIFA", "entity:fifa"],
+      "definition": "国际足联的全部动态：世界杯赛制、章程改革与治理决策的持续追踪。"
+    },
+    {
+      "slug": "uefa",
+      "name": "欧足联",
+      "group": "company",
+      "entityId": "uefa",
+      "aliases": [],
+      "tags": ["欧足联", "entity:uefa"],
+      "definition": "欧足联的全部动态：欧冠欧联赛制、财政公平规则与处罚决定的持续追踪。"
     },
     {
       "slug": "china-national",

@@ -204,11 +204,12 @@ for (const kind of ["x_search", "rss"] as const) {
         assert.ok(original.body.original.includes(f.main));
         assert.equal(original.body.zh, null);
         if (kind === "x_search") {
-          assert.equal(normal.x.quoted.text, f.quoted);
-          assert.equal(normal.x.quoted.translation, f.quotedZh);
+          assert.ok(normal.x.quoted.html.includes(f.quoted));
+          assert.ok(normal.x.quoted.translationHtml.includes(f.quotedZh));
           assert.equal(normal.x.media.length, 2);
           assert.ok(normal.x.media[0].url.includes(f.media));
-          assert.ok(normal.x.media[0].srcSet.includes(f.media));
+          assert.ok(normal.x.media[0].fullUrl.includes(f.media));
+          assert.equal(normal.x.media[0].srcSet, undefined);
           assert.ok(normal.x.media[1].poster.includes(f.media));
           assert.equal(normal.x.media[1].kind, "video");
         }
@@ -252,7 +253,7 @@ for (const translation of ["missing", "stale", "same"] as const) {
     assert.equal(detail.hasTranslation, false);
     assert.equal(detail.body.zh, null);
     assert.ok(detail.body.original.includes(f.main));
-    if (translation === "same") assert.equal(detail.x.quoted.translation, null);
+    if (translation === "same") assert.equal(detail.x.quoted.translationHtml, null);
     const md = (await get(`/items/${f.id}/markdown`, 200, /text\/markdown/)).body;
     if (translation === "missing" || translation === "stale") assert.ok(!md.includes(f.zh));
     await revoke(f, { site_fulltext: false });
@@ -275,15 +276,20 @@ test("R10: summary-only and withdrawn visibility retain stricter detail and expo
   }
   await get(`/items/${f.id}/markdown`, 404, /text\/plain/);
   await sql`UPDATE publications SET visibility = 'withdrawn' WHERE article_id = ${f.id}`;
-  for (const path of [`/api/site/items/${f.id}`, `/api/site/items/${f.id}/original`, `/items/${f.id}/markdown`]) {
-    await get(path, 404, path.endsWith("/markdown") ? /text\/plain/ : /application\/problem\+json/);
+  for (const path of [`/api/site/items/${f.id}`, `/api/site/items/${f.id}/original`]) {
+    const res = await get(path, 410, /application\/problem\+json/);
+    assert.equal(res.json().error, "gone");
+    assert.equal(res.json().code, "withdrawn");
   }
+  await get(`/items/${f.id}/markdown`, 404, /text\/plain/);
 });
 for (const mode of ["hot_signal", "isolated"] as const) {
   test(`R10: ${mode} sources keep detail and Markdown unavailable`, async () => {
     const f = await fixture({ full: true, mode });
-    for (const path of [`/api/site/items/${f.id}`, `/api/site/items/${f.id}/original`, `/items/${f.id}/markdown`]) {
-      await get(path, 404, path.endsWith("/markdown") ? /text\/plain/ : /application\/problem\+json/);
+    const detailStatus = mode === "isolated" ? 410 : 404;
+    for (const path of [`/api/site/items/${f.id}`, `/api/site/items/${f.id}/original`]) {
+      await get(path, detailStatus, /application\/problem\+json/);
     }
+    await get(`/items/${f.id}/markdown`, 404, /text\/plain/);
   });
 }

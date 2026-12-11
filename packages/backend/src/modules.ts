@@ -5,12 +5,16 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { WorkOptions } from "pg-boss";
 import type { z } from "zod";
+import type { MentionTarget } from "@aihot/contracts/mentions";
 import type { Brand } from "@aihot/contracts/site";
 import type { Db } from "./db.ts";
+import { notifyPublicCache } from "./lib/cache-notify.ts";
+import type { EditorialPolicy } from "./editorial/policy.ts";
 import type { QueueOptions } from "./jobs/queue.ts";
-import type { Finding } from "./notify/feishu.ts";
-import type { Topic, TopicMember } from "./publication/topics.ts";
+import type { Finding, FollowUp } from "./lib/alerts.ts";
 import type { Candidate } from "./sources/types.ts";
+import type { WantedText } from "./publication/english.ts";
+import type { Topic, TopicMember } from "./publication/topics.ts";
 
 /** A cron schedule (Asia/Shanghai), recorded in job_runs like the engine's (apps/worker/src/schedules.ts). */
 export interface Scheduled {
@@ -132,12 +136,14 @@ export interface LlmsLines {
   topics?: string[];
   /** Sentences after the access section's opening one. */
   access?: string[];
-  /** The usage notes, after the engine's. */
-  usage?: string[];
   /** Its clients built on the Agent guide, by name: the guide's line says Agents without them read it, and that they read it too. */
   guideClients?: string[];
   /** Ways in of its own beside MCP, RSS and the API, a line each after the guide's. */
   ways?: string[];
+  /** Registered canonical paths currently returning 404 on Chinese (e.g. below minimum live item thresholds), omitted from /llms.txt. */
+  inactiveZhPaths?: string[];
+  /** Registered canonical paths currently returning 404 on English (e.g. below minimum live item thresholds), omitted from /en/llms.txt. */
+  inactiveEnPaths?: string[];
 }
 
 /**
@@ -166,6 +172,8 @@ export interface SitemapEntry {
   lastmod?: Date | null;
   changefreq?: string;
   priority?: number;
+  /** Set false while content needs translation. Only registered English pages are listed. */
+  english?: boolean;
 }
 
 /**
@@ -177,11 +185,24 @@ export interface EngineHooks {
    * An article's public content changed; a former event is included when its membership moved.
    * `reduced`: something public is now shown less, as publication judged it (`PublishResult`).
    */
-  articleChanged: (change: { id: string; kind: "detail" | "body" | "content"; reduced?: boolean; reason: string; previousStoryIds?: number[] }, tx: Db) => Promise<void>;
+  articleChanged: (change: { id: string; kind: "detail" | "body" | "content"; reduced?: boolean; reason: string; previousStoryIds?: number[]; extraMediaUrls?: string[] }, tx: Db) => Promise<void>;
   /** A source's articles were published again after changing its public metadata or permissions. */
   sourceRepublished: (change: { sourceId: string }) => Promise<void>;
+  /**
+   * Upstream media newly revoked at origin (media_revocations rows inserted, not just extended): their signed
+   * /api/img-proxy copies must leave the edge. Committed with the revocation, so a retried job never loses one.
+   */
+  mediaRevoked: (change: { urls: string[] }, tx: Db) => Promise<void>;
+  /** A source left `editorial` participation mode inside the admin edit transaction (before async republish finishes). */
+  sourceLeftEditorial: (change: { sourceId: string }, tx: Db) => Promise<void>;
   /** A report was published, or what one shows changed. */
   reportsChanged: (change: { reason: string }, tx: Db) => Promise<void>;
+  /** One or more stories changed outside an article publication (digest updated/cleared, or stories merged). */
+  storyChanged: (change: { publicIds: string[]; reason: string }, tx: Db) => Promise<void>;
+  /** A module's public data changed and its cached surfaces need invalidation. */
+  moduleChanged: (change: { module: string; target?: string; urls?: string[]; prefixes?: string[]; reason: string }, tx: Db) => Promise<void>;
+  /** The English worker stored one or more newly translated texts in english_copy. */
+  englishStored: (change: { stored: number }) => Promise<void>;
   /** The api answered a request. Never awaited and must not throw. */
   requestAnswered: (req: FastifyRequest, reply: FastifyReply, path: string) => void;
   /**
@@ -189,7 +210,65 @@ export interface EngineHooks {
    * past its host and origin checks) or a module's own. Never awaited and must not throw.
    */
   exitServed: (exit: string, req: FastifyRequest) => void;
+  /** An unhandled server or worker failure was logged. Never awaited and must not throw. */
+  serverError: (event: ServerErrorEvent) => void;
 }
+
+export interface ServerErrorEvent {
+  source: "api" | "media" | "worker";
+  phase: "request" | "job";
+  msg: string;
+  error: unknown;
+  reqId?: string;
+  method?: string;
+  path?: string;
+  route?: string;
+  status?: number;
+  ms?: number;
+  job?: string;
+  ua?: string;
+}
+
+/** Lightweight article summary available before remote body extraction runs (sources/uses.ts, jobs/content.ts). */
+export interface SourceBodyCheck {
+  title: string;
+  excerpt: string | null;
+  bodyText: string | null;
+  url: string;
+}
+
+/** A use of sources a module declares (ServerModule.sourceUses). */
+export interface SourceUse {
+  /** Its name in the admin's source list. */
+  label: string;
+  /** The longest it lets its sources wait between reads, in minutes; a faster pace of their own stays. */
+  minutes?: number;
+  /**
+   * Whether hot_signal X accounts serving this use need unfiltered, real-time reads (`min_faves:0`,
+   * no maturity delay) rather than keeping hot_signal's engagement-filtered delayed shards.
+   * Omit or false: T2 hot_signal X accounts keep filtered 120m shards while T1/T1_5 official accounts stay unfiltered.
+   */
+  unfilteredX?: boolean;
+  /**
+   * When a non-editorial source only extracts full bodies for this use, decide from what the listing
+   * already gave whether fetching the article page or X Article is worth the cost. Omit to read every post whole.
+   */
+  needsBody?: (post: SourceBodyCheck) => boolean;
+  /** Optional source config keys owned by this module (validated in `sources/config-keys.ts` across all source kinds). */
+  configKeys?: Record<string, (value: unknown) => boolean>;
+}
+
+/** Input for a module's deterministic pre-model feedback guard (operations/feedback.ts). */
+export interface FeedbackCheck {
+  content: string;
+  hasScreenshot: boolean;
+  pagePath: string | null;
+}
+
+/** Decision from a module's deterministic feedback guard: protect from auto-drop, auto-settle as spam, or defer to the model. */
+export type FeedbackGuardVerdict =
+  | { action: "keep" }
+  | { action: "spam"; reason: string };
 
 /** What a topic page asks a module's part of it (publication/topics.ts loadTopicPage). */
 export interface TopicPageAsk {
@@ -210,63 +289,39 @@ export interface JsonNotice {
   private?: boolean;
 }
 
-/** A reminder over MCP: after the server's instructions, after every tool's text and as `notice` in its structured content. */
-export interface McpNotice {
-  instructions: string;
-  text: string;
-  notice: object;
-}
-
-/** A reminder in a feed: an item ahead of the feed's own. `description` is HTML. */
-export interface FeedNotice {
-  guid: string;
-  title: string;
-  link: string;
-  description: string;
-  at: Date;
-}
-
-/**
- * A reminder for the person behind a request, which their Agent or reader passes on (it is not content),
- * asked at each exit; the first module with one gives it (requestNotice).
- */
-export interface RequestNotices {
-  /** v1 JSON (routes/v1.ts). */
-  json: (req: FastifyRequest) => JsonNotice | null;
-  /** The Agent's Markdown answers (routes/agent.ts): Markdown after the answer. */
-  agent: (req: FastifyRequest) => string | null;
-  /** MCP (routes/mcp.ts). Each distinct reminder gets a server of its own. */
-  mcp: (req: FastifyRequest) => McpNotice | null;
-  /** RSS (routes/feeds.ts), for the feed at `feedPath`. */
-  feed: (req: FastifyRequest, feedPath: string) => FeedNotice | null;
+export interface Previewer {
+  name: string;
+  actor: string;
 }
 
 export interface ServerModule {
   /** Its folder under modules/. */
   name: string;
+  /** Who besides the engine's admin may open gray pages (ModulePage.gray) and read their data (admin/preview.ts). */
+  preview?: (cookieHeader: string | undefined) => Promise<Previewer | null>;
+  /** Admits only ModulePage.admin pages and their read-only data, not other /api/admin permissions. */
+  admin?: (cookieHeader: string | undefined) => Promise<Previewer | null>;
   /** Sources whose selected articles keep independent cards/seats without changing admission or event identity (publication/rules.ts, scope.ts). */
   independentSelectedSources?: readonly string[];
+  /** Another account of an independent source's author, by source id: its post gives way to the article on the same news (events/cards.ts). */
+  independentSelectedEchoes?: Readonly<Record<string, string>>;
   /** Its HTTP routes, and hooks on the app such as what to flush when it closes, registered before the engine's v1 fallbacks (apps/api/src/app.ts). */
   http?: (app: FastifyInstance) => void;
+  /** Worker startup hook (runs after queues, schedules and heartbeat are live). */
+  start?: () => Promise<void>;
+  /** Flushes any in-memory buffers on non-HTTP process shutdown (worker, media). */
+  stop?: () => Promise<void>;
   agent?: {
     abilities?: AgentAbility[];
-    /** The guide's "目前查不到的" list, after the engine's first entry. */
-    unavailable?: string[];
+    /** Questions answered by a web page's Markdown representation, without an MCP tool. */
+    pages?: Array<{ ask: string; where: string }>;
     /** The guide's "请求" list (how to ask), after the engine's first entry. */
     requests?: string[];
   };
   llms?: () => Promise<LlmsLines> | LlmsLines;
   sitemap?: {
-    /** After the stories. */
-    entries?: () => Promise<SitemapEntry[]>;
-  };
-  admin?: {
-    /** Current jobs scheduled outside the worker, by their job_runs name (admin/runs.ts). */
-    currentJobs?: () => Promise<readonly string[]>;
-    /** Badges on the admin navigation, by the key its web items name (admin/navigation.ts). */
-    counts?: Record<string, () => Promise<number>>;
-    /** Its part of the admin's runs page, under its name (admin/runs.ts); its web module draws it. */
-    runs?: () => Promise<unknown>;
+    /** The XML lists URLs and dates. Change notifications also need content revisions. */
+    entries?: (withRevisions: boolean) => Promise<SitemapEntry[]>;
   };
   models?: Record<string, ModelStep>;
   /** A score source for the daily's result section, when the module has one. */
@@ -275,6 +330,8 @@ export interface ServerModule {
   participationModes?: Record<string, ParticipationMode>;
   /** The module's local guard over the material before the analysis steps. */
   localGuard?: LocalGuard;
+  /** Paid services it supplies, named in provider-access and budget alerts (operations/alerts.ts). */
+  providers?: Record<string, { name: string; where: string; stops: string }>;
   /** Cron schedules (the worker). */
   schedules?: Scheduled[];
   /** What is wrong now, for the owner's alerts (operations/alerts.ts), after the engine's problems. */
@@ -282,6 +339,11 @@ export interface ServerModule {
   /** Its share of the daily retention run (operations/retention.ts): what it deleted or aggregated. */
   retention?: (now: Date) => Promise<Record<string, unknown>>;
   on?: Partial<EngineHooks>;
+  /**
+   * The Chinese its English answers show, for the worker to translate (editorial/english.ts; publication/english.ts
+   * textsIn gathers them through the answers' own overlays). Called every few minutes: keep it cheap when nothing changed.
+   */
+  english?: () => Promise<WantedText[]>;
   /** Topic pages (publication/topics.ts). */
   topics?: {
     /**
@@ -311,20 +373,41 @@ export interface ServerModule {
     resumed?: (sourceId: string, tx: Db) => Promise<void>;
     fetchNow?: (source: { id: string; config: Record<string, unknown> }) => Promise<Record<string, unknown>>;
   }>;
+  /**
+   * Uses of sources besides the news pipeline, by name (sources.uses, sources/uses.ts): the module reads the
+   * articles of the sources that name one itself, so nothing is collected twice.
+   */
+  sourceUses?: Record<string, SourceUse>;
   /** Lines of the Monday source-health report (operations/reports.ts), after the source counts. */
   sourceHealth?: (now: number) => Promise<string[]>;
+  /** Its pages that names in the site's own text link to, such as a model's page by the model's name (publication/mentions.ts). */
+  mentions?: () => Promise<MentionTarget[]>;
   /** Job queues of its own (jobs/queue.ts). */
   queues?: ModuleQueue[];
   /** Follow-ups (level later), after the engine's (operations/alerts.ts). */
-  followUps?: (now: number) => Promise<Finding[]>;
-  /** Further hosts the site answers on, over https: MCP accepts them as Host and as a browser's Origin (routes/mcp.ts). */
-  hosts?: string[];
-  /** Reminders for the person behind a request, by exit (RequestNotices). */
-  notices?: Partial<RequestNotices>;
-  /** The origin v1 links stories at while it returns one, instead of the site's (publication/links.ts: hot topics' links.story, related stories' links.api). */
-  storyOrigin?: () => string | null;
+  followUps?: (now: number) => Promise<FollowUp[]>;
+  /** Reminder for the person behind a JSON request; the first module returning one supplies it. */
+  jsonNotice?: (req: FastifyRequest) => JsonNotice | null;
   /** More keys a feedback sender is known by; a ban under any of them holds (operations/feedback.ts). */
   feedbackKeys?: (ip: string) => string[];
+  /**
+   * Its pages, by path ("/free-tokens"), whose reports it handles itself (operations/feedback.ts): they stay out
+   * of the internal chat, and only their screenshots go to Feishu. It wakes whoever handles them (`alerts`).
+   */
+  feedbackPages?: readonly string[];
+  /**
+   * Deterministic pre-model guard for reports from its `feedbackPages` (operations/feedback.ts):
+   * `"keep"` protects valid reports from model auto-drops (skipping the model call), `"spam"` settles
+   * unambiguous spam with the given audit reason at zero model cost, and `null` defers to the noise model.
+   */
+  feedbackGuard?: (fb: FeedbackCheck) => FeedbackGuardVerdict | null;
+  /** Publication suitability review before analysis, translation or event digests are stored (editorial/analyze.ts, editorial/translate.ts, events/digest.ts). */
+  editorial?: EditorialPolicy;
+}
+
+export function editorialPolicy(): EditorialPolicy {
+  for (const m of installed) if (m.editorial) return m.editorial;
+  return {};
 }
 
 export function defineServerModule(module: ServerModule): ServerModule {
@@ -333,8 +416,30 @@ export function defineServerModule(module: ServerModule): ServerModule {
 
 let installed: readonly ServerModule[] = [];
 
+function assertUniqueKeys(kind: string, entries: Iterable<readonly [string, string]>) {
+  const owners = new Map<string, string>();
+  for (const [key, mod] of entries) {
+    const prev = owners.get(key);
+    if (prev !== undefined) throw new Error(`Duplicate module ${kind} "${key}" in "${prev}" and "${mod}"`);
+    owners.set(key, mod);
+  }
+}
+
 /** Called once by each process's entry point, and by a module's tests for that module. */
 export function installModules(modules: readonly ServerModule[]): void {
+  if (modules.filter((m) => m.preview).length > 1) throw new Error("Only one module may provide preview identity");
+  if (modules.filter((m) => m.admin).length > 1) throw new Error("Only one module may provide admin identity");
+  if (modules.filter((m) => m.editorial).length > 1) throw new Error("Only one module may provide editorial policy");
+  assertUniqueKeys("name", modules.map((m) => [m.name, m.name] as const));
+  assertUniqueKeys("agent path", modules.flatMap((m) => (m.agent?.abilities ?? []).map((a) => [a.path, m.name] as const)));
+  assertUniqueKeys("MCP tool", modules.flatMap((m) => (m.agent?.abilities ?? []).map((a) => [a.mcp.tool, m.name] as const)));
+  assertUniqueKeys("model step", modules.flatMap((m) => Object.keys(m.models ?? {}).map((k) => [k, m.name] as const)));
+  assertUniqueKeys("provider", modules.flatMap((m) => Object.keys(m.providers ?? {}).map((k) => [k, m.name] as const)));
+  assertUniqueKeys("source use", modules.flatMap((m) => Object.keys(m.sourceUses ?? {}).map((k) => [k, m.name] as const)));
+  assertUniqueKeys("source config key", modules.flatMap((m) => Object.values(m.sourceUses ?? {}).flatMap((u) => Object.keys(u.configKeys ?? {}).map((k) => [k, m.name] as const))));
+  assertUniqueKeys("source kind", modules.flatMap((m) => Object.keys(m.sourceKinds ?? {}).map((k) => [k, m.name] as const)));
+  assertUniqueKeys("schedule", modules.flatMap((m) => (m.schedules ?? []).map((s) => [s.name, m.name] as const)));
+  assertUniqueKeys("queue", modules.flatMap((m) => (m.queues ?? []).map((q) => [q.name, m.name] as const)));
   installed = modules;
 }
 
@@ -342,6 +447,7 @@ export function serverModules(): readonly ServerModule[] {
   return installed;
 }
 
+/** The first installed module's reminder for the person behind a JSON request. */
 /** The first installed module's socket for a participation mode, if any (engine checks that assume
  *  editorial or signal call this: a mode the engine does not know must still clear them). */
 export function participationMode(mode: string | null | undefined): ParticipationMode | null {
@@ -359,18 +465,57 @@ export function dailyResults(): DailyResults | null {
   return installed.find((m) => m.dailyResults)?.dailyResults ?? null;
 }
 
-/** The first installed module's reminder for the person behind this request, at this exit. */
-export function requestNotice<K extends keyof RequestNotices>(exit: K, ...args: Parameters<RequestNotices[K]>): ReturnType<RequestNotices[K]> | null {
+export function requestJsonNotice(req: FastifyRequest): JsonNotice | null {
   for (const m of installed) {
-    const ask = m.notices?.[exit] as ((...a: Parameters<RequestNotices[K]>) => ReturnType<RequestNotices[K]>) | undefined;
-    const notice = ask?.(...args);
+    const notice = m.jsonNotice?.(req);
     if (notice) return notice;
   }
   return null;
 }
 
-/** Tells every installed module that handles it, one after another. */
-export async function emit<K extends Exclude<keyof EngineHooks, "requestAnswered" | "exitServed">>(hook: K, ...args: Parameters<EngineHooks[K]>): Promise<void> {
+/** Tells every installed module about a server/worker error without blocking or throwing. */
+export function notifyServerError(event: ServerErrorEvent): void {
+  for (const m of installed) {
+    try {
+      m.on?.serverError?.(event);
+    } catch {
+      // error hooks must never break error handling
+    }
+  }
+}
+
+export async function startModules(): Promise<void> {
+  for (const m of installed) {
+    if (!m.start) continue;
+    try {
+      await m.start();
+    } catch (error) {
+      notifyServerError({ source: "worker", phase: "job", msg: `module ${m.name} start failed`, error, job: `${m.name}.start` });
+    }
+  }
+}
+
+export async function stopModules(): Promise<void> {
+  for (const m of installed) {
+    await m.stop?.().catch(() => {});
+  }
+}
+
+/** Tells every installed module that handles it, one after another, and notifies origin caches. */
+export async function emit<K extends Exclude<keyof EngineHooks, "requestAnswered" | "exitServed" | "serverError">>(hook: K, ...args: Parameters<EngineHooks[K]>): Promise<void> {
+  if (hook === "articleChanged") {
+    const [change, tx] = args as Parameters<EngineHooks["articleChanged"]>;
+    const scope = change.reduced ? "all" : change.kind === "content" ? `content-wide:${change.id}` : `article:${change.id}`;
+    await notifyPublicCache(scope, tx);
+  } else if (hook === "sourceRepublished") {
+    await notifyPublicCache("all");
+  } else if (hook === "reportsChanged") {
+    const [, tx] = args as Parameters<EngineHooks["reportsChanged"]>;
+    await notifyPublicCache("reports", tx);
+  } else if (hook === "storyChanged") {
+    const [, tx] = args as Parameters<EngineHooks["storyChanged"]>;
+    await notifyPublicCache("lists", tx);
+  }
   for (const m of installed) {
     const handler = m.on?.[hook] as ((...a: Parameters<EngineHooks[K]>) => Promise<void>) | undefined;
     if (handler) await handler(...args);
