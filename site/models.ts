@@ -48,7 +48,7 @@ export const PRESETS: Record<string, ModelPreset> = {
   // falls back. The -think key suffix buys the extra max_tokens headroom reasoning burns.
   "minimax-m3.1-flash-think": {
     service: "minimax", model: "MiniMax-M3.1-Flash", baseUrlEnv: "MINIMAX_BASE_URL", apiKeyEnv: "MINIMAX_API_KEY",
-    extra: { thinking: { type: "adaptive" }, reasoning_effort: "low" }, jsonMode: false,
+    reasoningTokens: 4000, extra: { thinking: { type: "adaptive" }, reasoning_effort: "low" }, jsonMode: false,
   },
 };
 
