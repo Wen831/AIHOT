@@ -69,6 +69,10 @@ function parsePrintedDate(value: string | null | undefined, utcOffset: string): 
   if (!v) return none;
   const compact = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(v);
   if (compact) return { at: atOffset(compact[1]!, compact[2]!, compact[3]!, compact[4]!, compact[5]!, compact[6]!, utcOffset), timed: true };
+  // A bare 8-digit calendar day prints no clock ("20261213", the day a listing stamps in its story URLs):
+  // midnight in the source's offset, and an impossible day is no date at all.
+  const compactDay = /^(\d{4})(\d{2})(\d{2})$/.exec(v);
+  if (compactDay) return { at: atOffset(compactDay[1]!, compactDay[2]!, compactDay[3]!, 0, 0, 0, utcOffset), timed: false };
   // A listing URL's date segments can use underscores where the page prints dashes or slashes.
   const yearFirst = /(\d{4})[-/.年_](\d{1,2})[-/.月_](\d{1,2})日?(?:(?:T|\s*)(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(v);
   const monthFirst = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})(?:(?:T|\s+)(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(v);

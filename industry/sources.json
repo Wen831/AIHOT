@@ -1,5 +1,5 @@
 {
-  "$comment": "信源配置：首次启动时导入（scripts/seed.ts，可重跑，只补不覆盖），之后在后台“信源”里增删改。字段说明见 docs/customize.md。足球：直播吧足球频道 + 懂球帝首页（web_list 直抓，SSR 2026-10-02 实测）；国内新闻：澎湃（首页热点走官方 JSON API，json_list）、网易新闻（首页列表 web_list，日期由详情页 article:published_time 自动补）、联合早报（首页 web_list，日期由详情页 JSON-LD datePublished 自动补；频道页为客户端渲染不可用，故用首页+URL 前缀过滤）。interval 1380 分钟配合 COLLECT_SCHEDULE_CRON=0 5 * * * 每日 5 点批量采集；_aihot.initialBackfillLimit 限制首采存量，防旧文批量分析耗积分。",
+  "$comment": "信源配置：首次启动时导入（scripts/seed.ts，可重跑，只补不覆盖），之后在后台“信源”里增删改。字段说明见 docs/customize.md。足球：直播吧足球频道 + 懂球帝首页（web_list 直抓，SSR 2026-10-02 实测）；国内新闻：澎湃（首页热点走官方 JSON API，json_list）、网易新闻（首页列表 web_list，日期由详情页 article:published_time 自动补）、联合早报（首页 web_list，日期兜底取自文章网址中的发布日，详情页 JSON-LD datePublished 再补精确时刻；频道页为客户端渲染不可用，故用首页+URL 前缀过滤）。interval 1380 分钟配合 COLLECT_SCHEDULE_CRON=0 5 * * * 每日 5 点批量采集；_aihot.initialBackfillLimit 限制首采存量，防旧文批量分析耗积分。",
   "sources": [
     {
       "id": "web-zhibo8-zuqiu",
@@ -130,12 +130,14 @@
         "url": "https://www.zaobao.com/",
         "parseMode": "html",
         "itemSelector": "a.article-link",
+        "publishedAtRegex": "story(\\d{8})",
         "allowUrlPrefixes": [
           "https://www.zaobao.com/news/",
           "https://www.zaobao.com/realtime/"
         ],
         "detail": {
-          "maxFetches": 20
+          "maxFetches": 20,
+          "upgradeDatePrecision": true
         },
         "_aihot": {
           "initialBackfillLimit": 15,

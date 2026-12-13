@@ -313,3 +313,21 @@ test("the URL fallback leaves already-matching href forms unchanged", () => {
   assert.deepEqual(items.map((i) => i.publishedAt?.toISOString()),
     ["2026-10-16T16:00:00.000Z", "2026-10-15T16:00:00.000Z"]);
 });
+
+// zaobao's home page prints no dates; its story URLs stamp the day as bare digits, and the digits of the
+// article id and the query string that follow must not leak into the date.
+test("a story URL's bare 8-digit date is read as a calendar day", () => {
+  const listing = `<html><body>` +
+    `<a class="article-link" href="/news/china/story20261213-10147299?ref=home-x">联合早报首页短讯标题</a>` +
+    `</body></html>`;
+  const items = fromHtml(listing, "https://www.zaobao.com/", { config: { url: "https://www.zaobao.com/", itemSelector: "a.article-link", publishedAtRegex: "story(\\d{8})" } } as never);
+  assert.equal(items.length, 1);
+  assert.equal(items[0]!.url, "https://www.zaobao.com/news/china/story20261213-10147299?ref=home-x");
+  assert.equal(items[0]!.publishedAt?.toISOString(), "2026-12-12T16:00:00.000Z");
+  assert.equal(items[0]!.publicationTime, "2026-12-13");
+});
+
+test("a bare 8-digit day keeps day precision and an impossible day is no date", () => {
+  assert.deepEqual(readPublicationDate("20261213"), { publishedAt: new Date("2026-12-12T16:00:00.000Z"), publicationTime: "2026-12-13" });
+  assert.deepEqual(readPublicationDate("20261399"), { publishedAt: null, publicationTime: null });
+});
