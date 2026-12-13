@@ -260,6 +260,39 @@ test("content incidents survive restarts, pauses, aging failures and partial rec
   }
 });
 
+// A provider's rejection body has echoed the article text it refused, so a stuck-content alert names only
+// the refusal's shape (service, status, structured code); an error that is not a provider's HTTP answer
+// keeps the usual cut at 120 characters.
+test("stuck-content alerts carry a provider refusal's shape, never its response body", async () => {
+  process.env.COLLECT_ENABLED = "true";
+  process.env.MODEL_CALLS_ENABLED = "true";
+  const body = `正文片段-${T}-不得进入告警`;
+  const refusal = `minimax HTTP 422: {"code":"new_sensitive","message":"${body}"}`;
+  const plain = `${"A".repeat(115)}TAIL-TOKEN-XYZ`;
+  const ids: string[] = [];
+  try {
+    for (let i = 0; i < 10; i++) {
+      const { articleId } = await upsertMaterial({ sourceId: SOURCE, url: `https://example.com/${T}-refusal-${i}`, title: `refused ${i}`, bodyStatus: "none", via: "fetch" });
+      ids.push(articleId);
+    }
+    const { articleId } = await upsertMaterial({ sourceId: SOURCE, url: `https://example.com/${T}-plain-error`, title: "plain failure", bodyStatus: "none", via: "fetch" });
+    ids.push(articleId);
+    await sql`UPDATE articles SET discovered_at = now() - interval '3 hours', processing_state = 'new', processing_error = ${refusal}
+      WHERE id IN ${sql(ids.slice(0, 10))}`;
+    await sql`UPDATE articles SET discovered_at = now() - interval '3 hours', processing_state = 'new', processing_error = ${plain}
+      WHERE id = ${ids[10]}`;
+    const finding = (await collectFindings()).find((f) => f.key === "content.process")!;
+    assert.match(finding.detail!, /minimax HTTP 422 \(new_sensitive\)/);
+    assert.ok(!finding.detail!.includes(body), "the provider's response body stays out of the alert");
+    assert.match(finding.detail!, /A{115}TAIL-/, "a non-HTTP error keeps the usual cut");
+    assert.ok(!finding.detail!.includes("TOKEN-XYZ"), "nothing past 120 characters of a non-HTTP error");
+  } finally {
+    await sql`UPDATE articles SET processing_state = 'analyzed', processing_error = NULL WHERE id IN ${sql(ids)}`;
+    process.env.COLLECT_ENABLED = "false";
+    process.env.MODEL_CALLS_ENABLED = "false";
+  }
+});
+
 // Alerts about a paid service name the steps currently routed to it: the admin choice, else a valid
 // environment choice, else the site default. Failed calls a step made before it moved do not list it;
 // module steps count alike, and a step with nothing to do (an empty word list) is left out.
